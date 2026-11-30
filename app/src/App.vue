@@ -219,8 +219,13 @@ const newEmpFirstName = ref('')
 const newEmpBirthDate = ref('')
 const searchQuery = ref('')
 const filterDepartmentId = ref(null)
+const filterPositionId = ref(null) // <-- Новый фильтр по должности
 const isEditModalOpen = ref(false)
 const editingEmployee = ref({})
+
+// Храним ID паспорта и адреса, чтобы понимать: PATCH или POST
+const currentPassportId = ref(null)
+const currentAddressId = ref(null)
 
 const fetchEmployees = async () => {
   try {
@@ -249,9 +254,11 @@ const createEmployee = async () => {
   } catch (error) { showError(error) }
 }
 
-// ИСПРАВЛЕННЫЙ openEditModal (подтягивает паспорт и адрес из БД)
+// ИСПРАВЛЕННЫЙ openEditModal (подтягивает паспорт и адрес из БД и сохраняет их ID)
 const openEditModal = async (emp) => {
   editingEmployee.value = { ...emp }
+  currentPassportId.value = null
+  currentAddressId.value = null
   isEditModalOpen.value = true
 
   try {
@@ -261,6 +268,7 @@ const openEditModal = async (emp) => {
       const passport = await passRes.json()
       if (passport && passport.length > 0) {
         const p = passport[0]
+        currentPassportId.value = p.id // <-- Запоминаем ID для PATCH
         editingEmployee.value.passport_series = p.series
         editingEmployee.value.passport_number = p.number
         editingEmployee.value.passport_issue_date = p.issue_date ? p.issue_date.split('T')[0] : ''
@@ -275,6 +283,7 @@ const openEditModal = async (emp) => {
       const address = await addrRes.json()
       if (address && address.length > 0) {
         const a = address[0]
+        currentAddressId.value = a.id // <-- Запоминаем ID для PATCH
         editingEmployee.value.address_region = a.region
         editingEmployee.value.address_city = a.city
         editingEmployee.value.address_street = a.street
@@ -284,12 +293,11 @@ const openEditModal = async (emp) => {
       }
     }
   } catch (e) {
-    // Если паспорта или адреса еще нет, просто не заполняем поля
     console.log('Данные паспорта/адреса не найдены или ошибка загрузки', e)
   }
 }
 
-// ИСПРАВЛЕННЫЙ saveEmployeeChanges (проверяет res.ok после каждого запроса)
+// ИСПРАВЛЕННЫЙ saveEmployeeChanges (использует PATCH, если данные уже есть)
 const saveEmployeeChanges = async () => {
   const emp = editingEmployee.value
   try {
@@ -305,10 +313,12 @@ const saveEmployeeChanges = async () => {
       throw new Error(err.message || 'Ошибка обновления телефона')
     }
 
-    // 2. Сохраняем паспорт (если есть данные)
+    // 2. Сохраняем паспорт (PATCH если есть ID, POST если нет)
     if (emp.passport_series) {
-      const passRes = await fetch('/api/passports', {
-        method: 'POST',
+      const method = currentPassportId.value ? 'PATCH' : 'POST'
+      const url = currentPassportId.value ? `/api/passports/${currentPassportId.value}` : '/api/passports'
+      const passRes = await fetch(url, {
+        method: method,
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
@@ -326,10 +336,12 @@ const saveEmployeeChanges = async () => {
       }
     }
 
-    // 3. Сохраняем адрес (если есть данные)
+    // 3. Сохраняем адрес (PATCH если есть ID, POST если нет)
     if (emp.address_city) {
-      const addrRes = await fetch('/api/addresses', {
-        method: 'POST',
+      const method = currentAddressId.value ? 'PATCH' : 'POST'
+      const url = currentAddressId.value ? `/api/addresses/${currentAddressId.value}` : '/api/addresses'
+      const addrRes = await fetch(url, {
+        method: method,
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
@@ -352,7 +364,7 @@ const saveEmployeeChanges = async () => {
     fetchEmployees()
     notifyOk('Данные сохранены!')
   } catch (error) {
-    showError(error) // Покажет ошибку, модалка останется открытой
+    showError(error)
   }
 }
 
@@ -367,6 +379,7 @@ const getPositionName = (id) => {
   return pos ? pos.name : 'Не найден'
 }
 
+// ФИЛЬТРАЦИЯ: добавлен фильтр по должности
 const filteredEmployees = computed(() => {
   let result = employees.value
   if (searchQuery.value) {
@@ -377,6 +390,9 @@ const filteredEmployees = computed(() => {
   }
   if (filterDepartmentId.value) {
     result = result.filter(e => e.department_id === filterDepartmentId.value)
+  }
+  if (filterPositionId.value) {
+    result = result.filter(e => e.position_id === filterPositionId.value)
   }
   return result
 })
@@ -811,6 +827,20 @@ onMounted(async () => {
                 dense
                 style="min-width: 200px;"
               />
+              <!-- НОВЫЙ ФИЛЬТР ПО ДОЛЖНОСТИ -->
+              <q-select
+                v-model="filterPositionId"
+                :options="positions"
+                option-value="id"
+                option-label="name"
+                emit-value
+                map-options
+                clearable
+                label="Все должности"
+                outlined
+                dense
+                style="min-width: 200px;"
+              />
             </div>
             <div class="row items-center q-mb-md q-gutter-x-sm">
               <q-input v-model="newEmpLastName" label="Фамилия" outlined dense style="width: 160px;" />
@@ -1050,8 +1080,23 @@ onMounted(async () => {
                 <div class="text-subtitle2">Основное</div>
                 <q-input v-model="editingEmployee.phone" label="Телефон" outlined dense />
                 <div class="text-subtitle2 q-mt-sm">Паспорт</div>
-                <q-input v-model="editingEmployee.passport_series" label="Серия (4 цифры)" outlined dense />
-                <q-input v-model="editingEmployee.passport_number" label="Номер (6 цифры)" outlined dense />
+                <!-- ИСПРАВЛЕНО: ввод только цифр для серии и номера -->
+                <q-input
+                  v-model="editingEmployee.passport_series"
+                  label="Серия (4 цифры)"
+                  outlined
+                  dense
+                  mask="####"
+                  :rules="[val => (val && val.length === 4) || 'Серия должна быть 4 цифры']"
+                />
+                <q-input
+                  v-model="editingEmployee.passport_number"
+                  label="Номер (6 цифры)"
+                  outlined
+                  dense
+                  mask="######"
+                  :rules="[val => (val && val.length === 6) || 'Номер должен быть 6 цифр']"
+                />
                 <q-input v-model="editingEmployee.passport_issue_date" label="Дата выдачи" type="date" outlined dense />
                 <q-input v-model="editingEmployee.passport_issued_by" label="Кем выдан" outlined dense />
                 <q-input v-model="editingEmployee.passport_department_code" label="Код подразделения" outlined dense />
