@@ -115,10 +115,10 @@ describe('EmployeesService', () => {
         .mockResolvedValueOnce({
           rows: [{ id: employeeId, first_name: 'Иван' }],
           rowCount: 1,
-        }) // старые данные
+        }) 
         .mockResolvedValueOnce({
           rows: [{ id: employeeId, first_name: 'Пётр' }],
-        }); // UPDATE
+        }); 
 
       const result = await service.update(employeeId, {
         first_name: 'Пётр',
