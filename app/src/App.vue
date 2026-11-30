@@ -249,23 +249,65 @@ const createEmployee = async () => {
   } catch (error) { showError(error) }
 }
 
-const openEditModal = (emp) => {
+// ИСПРАВЛЕННЫЙ openEditModal (подтягивает паспорт и адрес из БД)
+const openEditModal = async (emp) => {
   editingEmployee.value = { ...emp }
   isEditModalOpen.value = true
+
+  try {
+    // Подтягиваем паспорт
+    const passRes = await fetch(`/api/passports/employee/${emp.id}`, { credentials: 'include' })
+    if (passRes.ok) {
+      const passport = await passRes.json()
+      if (passport && passport.length > 0) {
+        const p = passport[0]
+        editingEmployee.value.passport_series = p.series
+        editingEmployee.value.passport_number = p.number
+        editingEmployee.value.passport_issue_date = p.issue_date ? p.issue_date.split('T')[0] : ''
+        editingEmployee.value.passport_issued_by = p.issued_by
+        editingEmployee.value.passport_department_code = p.department_code
+      }
+    }
+
+    // Подтягиваем адрес
+    const addrRes = await fetch(`/api/addresses/employee/${emp.id}`, { credentials: 'include' })
+    if (addrRes.ok) {
+      const address = await addrRes.json()
+      if (address && address.length > 0) {
+        const a = address[0]
+        editingEmployee.value.address_region = a.region
+        editingEmployee.value.address_city = a.city
+        editingEmployee.value.address_street = a.street
+        editingEmployee.value.address_house = a.house
+        editingEmployee.value.address_building = a.building
+        editingEmployee.value.address_apartment = a.apartment
+      }
+    }
+  } catch (e) {
+    // Если паспорта или адреса еще нет, просто не заполняем поля
+    console.log('Данные паспорта/адреса не найдены или ошибка загрузки', e)
+  }
 }
 
+// ИСПРАВЛЕННЫЙ saveEmployeeChanges (проверяет res.ok после каждого запроса)
 const saveEmployeeChanges = async () => {
   const emp = editingEmployee.value
   try {
-    await fetch(`/api/employees/${emp.id}`, {
+    // 1. Обновляем телефон в employees
+    const empRes = await fetch(`/api/employees/${emp.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({ phone: emp.phone })
     })
+    if (!empRes.ok) {
+      const err = await empRes.json().catch(() => ({}))
+      throw new Error(err.message || 'Ошибка обновления телефона')
+    }
 
+    // 2. Сохраняем паспорт (если есть данные)
     if (emp.passport_series) {
-      await fetch('/api/passports', {
+      const passRes = await fetch('/api/passports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -278,10 +320,15 @@ const saveEmployeeChanges = async () => {
           department_code: emp.passport_department_code
         })
       })
+      if (!passRes.ok) {
+        const err = await passRes.json().catch(() => ({}))
+        throw new Error('Паспорт: ' + (err.message || 'Ошибка валидации'))
+      }
     }
 
+    // 3. Сохраняем адрес (если есть данные)
     if (emp.address_city) {
-      await fetch('/api/addresses', {
+      const addrRes = await fetch('/api/addresses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -295,13 +342,17 @@ const saveEmployeeChanges = async () => {
           apartment: emp.address_apartment
         })
       })
+      if (!addrRes.ok) {
+        const err = await addrRes.json().catch(() => ({}))
+        throw new Error('Адрес: ' + (err.message || 'Ошибка валидации'))
+      }
     }
 
     isEditModalOpen.value = false
     fetchEmployees()
     notifyOk('Данные сохранены!')
   } catch (error) {
-    showError(error)
+    showError(error) // Покажет ошибку, модалка останется открытой
   }
 }
 
@@ -1014,7 +1065,7 @@ onMounted(async () => {
               </q-card-section>
               <q-card-actions align="right">
                 <q-btn flat label="Отмена" v-close-popup />
-                <q-btn color="primary" label="Сохранить" unelevated @click="saveEmployeeChanges" v-close-popup />
+                <q-btn color="primary" label="Сохранить" unelevated @click="saveEmployeeChanges" />
               </q-card-actions>
             </q-card>
           </q-dialog>
