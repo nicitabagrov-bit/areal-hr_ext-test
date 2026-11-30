@@ -1,14 +1,14 @@
-import { 
-  Controller, 
-  Get, 
-  Post, 
-  Body, 
-  Patch, 
-  Param, 
-  Delete, 
-  UseInterceptors, 
-  UploadedFile, 
-  ParseUUIDPipe, 
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  UseInterceptors,
+  UploadedFile,
+  ParseUUIDPipe,
   BadRequestException,
   Res,
   NotFoundException
@@ -19,6 +19,8 @@ import { diskStorage } from 'multer';
 import { extname, join } from 'path';
 import * as fs from 'fs';
 import type { Response } from 'express';
+import { CreateFileDto } from './dto/create-file.dto.js';
+import { UpdateFileDto } from './dto/update-file.dto.js';
 
 @Controller('files')
 export class FilesController {
@@ -39,12 +41,12 @@ export class FilesController {
   async downloadFile(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
     const file = await this.filesService.findOne(id);
     if (!file) throw new NotFoundException('Файл не найден');
-    
+
     const filePath = join(process.cwd(), file.file_path);
     if (!fs.existsSync(filePath)) {
       throw new NotFoundException('Файл отсутствует на диске');
     }
-    
+
     res.download(filePath);
   }
 
@@ -65,11 +67,11 @@ export class FilesController {
       cb(null, true);
     }
   }))
-  async create(@UploadedFile() file: Express.Multer.File, @Body() body: any) {
+  async create(@UploadedFile() file: Express.Multer.File, @Body() body: CreateFileDto) {
     if (!file) {
       throw new BadRequestException('File is required');
     }
-    
+
     try {
       return await this.filesService.create({
         employee_id: body.employee_id,
@@ -87,8 +89,8 @@ export class FilesController {
   }
 
   @Patch(':id')
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() updateDto: any) {
-    return this.filesService.update(id, updateDto);
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() updateFileDto: UpdateFileDto) {
+    return this.filesService.update(id, updateFileDto);
   }
 
   @Delete(':id')

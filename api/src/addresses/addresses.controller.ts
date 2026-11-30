@@ -1,5 +1,7 @@
 import { Controller, Get, Post, Body, Patch, Param, Delete, ParseUUIDPipe } from '@nestjs/common';
 import { AddressesService } from './addresses.service.js';
+import { CreateAddressDto } from './dto/create-address.dto.js';
+import { UpdateAddressDto } from './dto/update-address.dto.js';
 
 @Controller('addresses')
 export class AddressesController {
@@ -16,13 +18,13 @@ export class AddressesController {
   }
 
   @Post()
-  create(@Body() createDto: any) {
-    return this.addressesService.create(createDto);
+  create(@Body() createAddressDto: CreateAddressDto) {
+    return this.addressesService.create(createAddressDto);
   }
 
   @Patch(':id')
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() updateDto: any) {
-    return this.addressesService.update(id, updateDto);
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() updateAddressDto: UpdateAddressDto) {
+    return this.addressesService.update(id, updateAddressDto);
   }
 
   @Delete(':id')

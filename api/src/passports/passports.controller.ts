@@ -1,16 +1,17 @@
-import { 
-  Controller, 
-  Get, 
-  Post, 
-  Body, 
-  Patch, 
-  Param, 
-  Delete, 
-  ParseUUIDPipe, 
-  BadRequestException 
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  ParseUUIDPipe,
+  BadRequestException
 } from '@nestjs/common';
 import { PassportsService } from './passports.service.js';
 import { CreatePassportDto } from './dto/create-passport.dto.js';
+import { UpdatePassportDto } from './dto/update-passport.dto.js';
 
 @Controller('passports')
 export class PassportsController {
@@ -33,10 +34,10 @@ export class PassportsController {
 
   @Patch(':id')
   update(
-    @Param('id', ParseUUIDPipe) id: string, 
-    @Body() updateDto: any 
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() updatePassportDto: UpdatePassportDto
   ) {
-    return this.passportsService.update(id, updateDto);
+    return this.passportsService.update(id, updatePassportDto);
   }
 
   @Delete(':id')
