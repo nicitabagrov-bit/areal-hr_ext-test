@@ -16,8 +16,12 @@ export class AddressesService {
     return res.rows[0];
   }
 
+  async findByEmployee(employeeId: string) {
+    const res = await this.pool.query('SELECT * FROM addresses WHERE employee_id = $1 AND deleted_at IS NULL', [employeeId]);
+    return res.rows;
+  }
+
   async create(data: any) {
-    // Проверка существования сотрудника
     const empCheck = await this.pool.query('SELECT id FROM employees WHERE id = $1 AND deleted_at IS NULL', [data.employee_id]);
     if (empCheck.rowCount === 0) {
       throw new NotFoundException('Employee not found');

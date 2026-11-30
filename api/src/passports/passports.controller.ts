@@ -17,6 +17,11 @@ import { UpdatePassportDto } from './dto/update-passport.dto.js';
 export class PassportsController {
   constructor(private readonly passportsService: PassportsService) {}
 
+  @Get('employee/:employeeId')
+  findByEmployee(@Param('employeeId', ParseUUIDPipe) employeeId: string) {
+    return this.passportsService.findByEmployee(employeeId);
+  }
+
   @Get()
   findAll() {
     return this.passportsService.findAll();

@@ -7,12 +7,17 @@ import { UpdateAddressDto } from './dto/update-address.dto.js';
 export class AddressesController {
   constructor(private readonly addressesService: AddressesService) {}
 
+  @Get('employee/:employeeId')
+  findByEmployee(@Param('employeeId', ParseUUIDPipe) employeeId: string) {
+    return this.addressesService.findByEmployee(employeeId);
+  }
+
   @Get()
   findAll() {
     return this.addressesService.findAll();
   }
 
-  @Get(':id')
+  @Get(':id')  
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.addressesService.findOne(id);
   }
