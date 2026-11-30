@@ -20,8 +20,4 @@ export default defineConfig({
       },
     },
   },
-  hmr: {
-    protocol: 'wss',
-    host: 'unhallowed-spooky-haunting-jr9v757pvxq4h54p9-5173.app.github.dev',
-  },
 })
