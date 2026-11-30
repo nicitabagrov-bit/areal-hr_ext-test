@@ -25,6 +25,8 @@ export class EmployeesService {
       throw new BadRequestException('Дата рождения не может быть в будущем');
     }
 
+    this.validatePassportDigits(data);
+
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -77,6 +79,8 @@ export class EmployeesService {
       throw new BadRequestException('Дата рождения не может быть в будущем');
     }
 
+    this.validatePassportDigits(data);
+
     const oldRes = await this.pool.query('SELECT * FROM employees WHERE id = $1 AND deleted_at IS NULL', [id]);
     if (oldRes.rowCount === 0) throw new NotFoundException('Employee not found');
     const oldData = oldRes.rows[0];
@@ -106,14 +110,12 @@ export class EmployeesService {
     const res = await this.pool.query(query, values);
     const updated = res.rows[0];
 
-
     for (const field of allowedFields) {
       if (data[field] !== undefined) {
         // Приводим оба значения к строке, чтобы корректно сравнивать Date и string
         const oldVal = oldData[field] ? String(oldData[field]) : '';
         const newVal = data[field] ? String(data[field]) : '';
 
-    
         let isChanged = oldVal !== newVal;
         if (field === 'birth_date' || field === 'passport_issue_date') {
           isChanged = oldVal.split('T')[0] !== newVal.split('T')[0];
@@ -152,5 +154,26 @@ export class EmployeesService {
     });
 
     return { message: 'Employee soft deleted' };
+  }
+
+  // Проверка серии (4 цифры) и номера (6 цифр) паспорта, если они переданы
+  private validatePassportDigits(data: any) {
+    const digitsOnly = /^\d+$/;
+    if (data.passport_series !== undefined && data.passport_series !== null && data.passport_series !== '') {
+      if (!digitsOnly.test(String(data.passport_series))) {
+        throw new BadRequestException('Серия паспорта должна состоять только из цифр');
+      }
+      if (String(data.passport_series).length !== 4) {
+        throw new BadRequestException('Серия паспорта должна состоять ровно из 4 цифр');
+      }
+    }
+    if (data.passport_number !== undefined && data.passport_number !== null && data.passport_number !== '') {
+      if (!digitsOnly.test(String(data.passport_number))) {
+        throw new BadRequestException('Номер паспорта должен состоять только из цифр');
+      }
+      if (String(data.passport_number).length !== 6) {
+        throw new BadRequestException('Номер паспорта должен состоять ровно из 6 цифр');
+      }
+    }
   }
 }
