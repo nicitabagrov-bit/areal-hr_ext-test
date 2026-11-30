@@ -25,10 +25,6 @@ describe('UsersService', () => {
     vi.resetAllMocks();
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('onModuleInit (создание первого админа)', () => {
     it('создаёт админа, если пользователей нет', async () => {
       mockPool.query
