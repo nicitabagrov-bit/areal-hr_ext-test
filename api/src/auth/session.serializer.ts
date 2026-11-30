@@ -23,12 +23,12 @@ export class SessionSerializer extends PassportSerializer {
       );
       
       if (res.rowCount === 0) {
-        return done(null, undefined as any);
+        return done(null, false); 
       }
       
       return done(null, res.rows[0]);
     } catch (err) {
-      return done(err as Error, undefined as any);
+      return done(err as Error, false); 
     }
   }
 }
