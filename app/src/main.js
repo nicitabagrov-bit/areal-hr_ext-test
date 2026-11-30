@@ -5,7 +5,7 @@ import 'quasar/src/css/index.sass'
 import App from './App.vue'
 import axios from 'axios'
 
-axios.defaults.baseURL = 'https://unhallowed-spooky-haunting-jr9v757pvxq4h54p9-3000.app.github.dev'
+axios.defaults.baseURL = '/api'
 axios.defaults.withCredentials = true
 
 const app = createApp(App)
