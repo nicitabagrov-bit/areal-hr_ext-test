@@ -25,7 +25,6 @@ export class PassportsService {
   }
 
   async create(data: any) {
-    // Проверка существования сотрудника
     const empCheck = await this.pool.query('SELECT id FROM employees WHERE id = $1 AND deleted_at IS NULL', [data.employee_id]);
     if (empCheck.rowCount === 0) {
       throw new NotFoundException('Employee not found');
@@ -56,7 +55,7 @@ export class PassportsService {
 
     values.push(id);
     const query = `UPDATE passports SET ${fields.join(', ')}, updated_at = now() WHERE id = $${idx} AND deleted_at IS NULL RETURNING *`;
-    
+
     const res = await this.pool.query(query, values);
     if (res.rowCount === 0) throw new NotFoundException('Passport not found');
     return res.rows[0];

@@ -1,169 +1,244 @@
-import { Inject, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { HrOperationsService } from './hr-operations.service.js';
 import { HistoryLogger } from '../change-history/history-logger.service.js';
+import { vi } from 'vitest';
 
-@Injectable()
-export class HrOperationsService {
-  constructor(
-    @Inject('PG_POOL') private pool: Pool,
-    private historyLogger: HistoryLogger,
-  ) {}
+describe('HrOperationsService', () => {
+  let service: HrOperationsService;
 
-  async findAll() {
-    const res = await this.pool.query('SELECT * FROM hr_operations WHERE deleted_at IS NULL');
-    return res.rows;
-  }
+  const mockPool = { query: vi.fn() };
+  const mockLogger = { log: vi.fn() };
 
-  async findOne(id: string) {
-    const res = await this.pool.query('SELECT * FROM hr_operations WHERE id = $1 AND deleted_at IS NULL', [id]);
-    if (res.rowCount === 0) throw new NotFoundException('Operation not found');
-    return res.rows[0];
-  }
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        HrOperationsService,
+        { provide: 'PG_POOL', useValue: mockPool },
+        { provide: HistoryLogger, useValue: mockLogger },
+      ],
+    }).compile();
 
-  async create(data: any) {
-    const { employee_id, operation_type, department_id, position_id, salary } = data;
-    
-    const client = await this.pool.connect();
-    
-    try {
-      await client.query('BEGIN');
+    service = module.get<HrOperationsService>(HrOperationsService);
+    vi.resetAllMocks();
+  });
 
-      const empCheck = await client.query(
-        'SELECT id, dismissed_at, department_id FROM employees WHERE id = $1 AND deleted_at IS NULL', 
-        [employee_id]
+  describe('create', () => {
+    it('нанимает сотрудника: обновляет отдел и пишет лог', async () => {
+      const created = { id: 'op1', operation_type: 'hire' };
+      mockPool.query
+        .mockResolvedValueOnce({
+          rows: [{ id: 'e1', dismissed_at: null, department_id: null }],
+          rowCount: 1,
+        }) 
+        .mockResolvedValueOnce({ rows: [], rowCount: 1 }) 
+        .mockResolvedValueOnce({ rows: [created], rowCount: 1 }); 
+
+      const result = await service.create({
+        employee_id: 'e1',
+        operation_type: 'hire',
+        department_id: 'd1',
+        position_id: 'pos1',
+        salary: 100000,
+      } as any);
+
+      expect(result).toEqual(created);
+
+      const updateCall = mockPool.query.mock.calls[1];
+      expect(updateCall[0]).toContain('UPDATE employees');
+      expect(updateCall[0]).toContain('dismissed_at = NULL');
+      expect(mockLogger.log).toHaveBeenCalledTimes(1);
+      expect(mockLogger.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entity_type: 'hr_operation',
+          field_name: 'create',
+        }),
       );
-      const employee = empCheck.rows[0];
-      if (!employee) throw new BadRequestException('Сотрудник не найден');
+    });
 
-      if (operation_type === 'hire') {
-        if (employee.dismissed_at) throw new BadRequestException('Нельзя принять уже уволенного сотрудника');
-        if (!department_id || !position_id) throw new BadRequestException('Обязательны отдел и должность');
-        if (!salary) throw new BadRequestException('Обязательна зарплата');
-        
-        await client.query(
-          'UPDATE employees SET department_id = $1, position_id = $2, dismissed_at = NULL WHERE id = $3',
-          [department_id, position_id, employee_id]
-        );
-      }
-
-      if (operation_type === 'dismissal') {
-        if (!employee.department_id) throw new BadRequestException('Нельзя уволить непринятого сотрудника');
-        await client.query('UPDATE employees SET dismissed_at = now() WHERE id = $1', [employee_id]);
-      }
-
-      if (operation_type === 'department_change') {
-        if (!employee.department_id) throw new BadRequestException('Нельзя сменить отдел непринятому сотруднику');
-        if (!department_id) throw new BadRequestException('Укажите новый отдел');
-        await client.query('UPDATE employees SET department_id = $1 WHERE id = $2', [department_id, employee_id]);
-      }
-
-      if (operation_type === 'salary_change' || operation_type === 'salary_set') {
-        if (!employee.department_id) throw new BadRequestException('Нельзя изменить зарплату непринятому сотруднику');
-        if (!salary) throw new BadRequestException('Укажите новую зарплату');
-      }
-
-      const result = await client.query(
-        `INSERT INTO hr_operations (employee_id, operation_type, department_id, position_id, salary, created_at) 
-         VALUES ($1, $2, $3, $4, $5, now()) RETURNING *`,
-        [employee_id, operation_type, department_id || null, position_id || null, salary || null]
-      );
-
-      const created = result.rows[0];
-
-      await this.historyLogger.logWithClient(client, {
-        entity_type: 'hr_operation',
-        entity_id: created.id,
-        field_name: 'create',
-        new_value: `Создана операция: ${created.operation_type}`,
+    it('не нанимает уже уволенного сотрудника', async () => {
+      mockPool.query.mockResolvedValueOnce({
+        rows: [{ id: 'e1', dismissed_at: new Date(), department_id: 'd1' }],
+        rowCount: 1,
       });
 
-      if (operation_type === 'dismissal') {
-        await this.historyLogger.logWithClient(client, {
+      await expect(
+        service.create({
+          employee_id: 'e1',
+          operation_type: 'hire',
+          department_id: 'd1',
+          position_id: 'pos1',
+          salary: 100000,
+        } as any),
+      ).rejects.toThrow(BadRequestException);
+
+      // до UPDATE и INSERT дело не дошло
+      expect(mockPool.query).toHaveBeenCalledTimes(1);
+    });
+
+    it('при найме без зарплаты бросает ошибку до INSERT', async () => {
+      mockPool.query.mockResolvedValueOnce({
+        rows: [{ id: 'e1', dismissed_at: null, department_id: null }],
+        rowCount: 1,
+      });
+
+      await expect(
+        service.create({
+          employee_id: 'e1',
+          operation_type: 'hire',
+          department_id: 'd1',
+          position_id: 'pos1',
+        } as any),
+      ).rejects.toThrow(BadRequestException);
+
+      const inserts = mockPool.query.mock.calls.filter((call) =>
+        call[0].includes('INSERT INTO hr_operations'),
+      );
+      expect(inserts).toHaveLength(0);
+    });
+
+    it('увольняет принятого сотрудника и пишет два лога', async () => {
+      const created = { id: 'op2', operation_type: 'dismissal' };
+      mockPool.query
+        .mockResolvedValueOnce({
+          rows: [{ id: 'e1', dismissed_at: null, department_id: 'd1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({ rows: [], rowCount: 1 }) 
+        .mockResolvedValueOnce({ rows: [created], rowCount: 1 }); 
+
+      const result = await service.create({
+        employee_id: 'e1',
+        operation_type: 'dismissal',
+      } as any);
+
+      expect(result).toEqual(created);
+      expect(mockPool.query.mock.calls[1][0]).toContain('dismissed_at = now()');
+      expect(mockLogger.log).toHaveBeenCalledTimes(2); // операция + увольнение
+      expect(mockLogger.log).toHaveBeenLastCalledWith(
+        expect.objectContaining({
           entity_type: 'employee',
-          entity_id: employee_id,
           field_name: 'dismissal',
-          new_value: 'Уволен',
-        });
-      }
+        }),
+      );
+    });
 
-      await client.query('COMMIT');
-      return created;
+    it('не уволит непринятого сотрудника', async () => {
+      mockPool.query.mockResolvedValueOnce({
+        rows: [{ id: 'e1', dismissed_at: null, department_id: null }],
+        rowCount: 1,
+      });
 
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
+      await expect(
+        service.create({ employee_id: 'e1', operation_type: 'dismissal' } as any),
+      ).rejects.toThrow(BadRequestException);
 
-  async update(id: string, data: any) {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      
-      const opRes = await client.query('SELECT * FROM hr_operations WHERE id = $1 AND deleted_at IS NULL', [id]);
-      const operation = opRes.rows[0];
-      if (!operation) throw new NotFoundException('Operation not found');
+      expect(mockPool.query).toHaveBeenCalledTimes(1);
+    });
 
-      if (data.operation_type === 'dismissal' && operation.operation_type !== 'dismissal') {
-        await client.query('UPDATE employees SET dismissed_at = now() WHERE id = $1', [operation.employee_id]);
-      } 
-      else if (operation.operation_type === 'dismissal' && data.operation_type && data.operation_type !== 'dismissal') {
-        await client.query('UPDATE employees SET dismissed_at = NULL WHERE id = $1', [operation.employee_id]);
-      }
+    it('бросает ошибку, если сотрудник не найден', async () => {
+      mockPool.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
 
-      const fields = [];
-      const values = [];
-      let idx = 1;
-      const allowedFields = ['department_id', 'position_id', 'operation_type', 'salary'];
-      for (const field of allowedFields) {
-        if (data[field] !== undefined) {
-          fields.push(`${field} = $${idx++}`);
-          values.push(data[field]);
-        }
-      }
-      if (fields.length === 0) {
-        await client.query('COMMIT');
-        return this.findOne(id);
-      }
-      
-      values.push(id);
-      const query = `UPDATE hr_operations SET ${fields.join(', ')}, updated_at = now() WHERE id = $${idx} AND deleted_at IS NULL RETURNING *`;
-      const res = await client.query(query, values);
-      
-      await client.query('COMMIT');
-      return res.rows[0];
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
+      await expect(
+        service.create({
+          employee_id: 'no-such-id',
+          operation_type: 'hire',
+          department_id: 'd1',
+          position_id: 'pos1',
+          salary: 1,
+        } as any),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 
-  async softDelete(id: string) {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      
-      const opRes = await client.query('SELECT * FROM hr_operations WHERE id = $1 AND deleted_at IS NULL', [id]);
-      const operation = opRes.rows[0];
-      if (!operation) throw new NotFoundException('Operation not found');
+  describe('findOne', () => {
+    it('бросает 404, если операция не найдена', async () => {
+      mockPool.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
 
-      if (operation.operation_type === 'dismissal') {
-        await client.query('UPDATE employees SET dismissed_at = NULL WHERE id = $1', [operation.employee_id]);
-      }
+      await expect(service.findOne('no-such-id')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
 
-      await client.query('UPDATE hr_operations SET deleted_at = now() WHERE id = $1', [id]);
-      
-      await client.query('COMMIT');
-      return { message: 'Operation soft deleted' };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-}
+  describe('update', () => {
+    it('меняет тип на dismissal и ставит dismissed_at сотруднику', async () => {
+      const updated = { id: 'op1', operation_type: 'dismissal', employee_id: 'e1' };
+      mockPool.query
+        .mockResolvedValueOnce({
+          rows: [{ id: 'op1', operation_type: 'hire', employee_id: 'e1' }],
+          rowCount: 1,
+        }) 
+        .mockResolvedValueOnce({ rows: [], rowCount: 1 }) 
+        .mockResolvedValueOnce({ rows: [updated], rowCount: 1 }); 
+
+      const result = await service.update('op1', { operation_type: 'dismissal' } as any);
+
+      expect(result.operation_type).toBe('dismissal');
+      expect(mockPool.query.mock.calls[1][0]).toContain('dismissed_at = now()');
+    });
+
+    it('при пустых полях возвращает данные через findOne', async () => {
+      const operation = { id: 'op1', operation_type: 'hire', employee_id: 'e1' };
+      mockPool.query
+        .mockResolvedValueOnce({ rows: [operation], rowCount: 1 }) 
+        .mockResolvedValueOnce({ rows: [operation], rowCount: 1 }); 
+
+      const result = await service.update('op1', {} as any);
+
+      expect(result).toEqual(operation);
+    });
+
+    it('бросает 404, если операция не найдена', async () => {
+      mockPool.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+
+      await expect(
+        service.update('no-such-id', { salary: 5 } as any),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('softDelete', () => {
+    it('удаляет dismissal-операцию и возвращает сотрудника на работу', async () => {
+      mockPool.query
+        .mockResolvedValueOnce({
+          rows: [{ id: 'op2', operation_type: 'dismissal', employee_id: 'e1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({ rows: [], rowCount: 1 }) 
+        .mockResolvedValueOnce({ rows: [], rowCount: 1 }); 
+
+      const result = await service.softDelete('op2');
+
+      expect(result).toEqual({ message: 'Operation soft deleted' });
+      expect(mockPool.query.mock.calls[1][0]).toContain('dismissed_at = NULL');
+      expect(mockPool.query.mock.calls[2][0]).toContain('deleted_at = now()');
+    });
+
+    it('не трогает сотрудника при удалении обычной операции', async () => {
+      mockPool.query
+        .mockResolvedValueOnce({
+          rows: [{ id: 'op1', operation_type: 'hire', employee_id: 'e1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({ rows: [], rowCount: 1 });
+
+      const result = await service.softDelete('op1');
+
+      expect(result).toEqual({ message: 'Operation soft deleted' });
+      // вызова UPDATE employees не было
+      const employeeUpdates = mockPool.query.mock.calls.filter((call) =>
+        call[0].includes('UPDATE employees'),
+      );
+      expect(employeeUpdates).toHaveLength(0);
+    });
+
+    it('бросает 404, если операция не найдена', async () => {
+      mockPool.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+
+      await expect(service.softDelete('no-such-id')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+});
