@@ -9,8 +9,24 @@ export class EmployeesService {
     private historyLogger: HistoryLogger,
   ) {}
 
-  async findAll() {
-    const res = await this.pool.query('SELECT * FROM employees WHERE deleted_at IS NULL');
+  async findAll(filters?: { department_id?: string; position_id?: string }) {
+    const conditions: string[] = ['deleted_at IS NULL'];
+    const values: unknown[] = [];
+    let idx = 1;
+
+    if (filters?.department_id) {
+      conditions.push(`department_id = $${idx++}`);
+      values.push(filters.department_id);
+    }
+    if (filters?.position_id) {
+      conditions.push(`position_id = $${idx++}`);
+      values.push(filters.position_id);
+    }
+
+    const res = await this.pool.query(
+      `SELECT * FROM employees WHERE ${conditions.join(' AND ')}`,
+      values,
+    );
     return res.rows;
   }
 
@@ -69,7 +85,6 @@ export class EmployeesService {
     if (data.first_name === null) throw new BadRequestException('Имя не может быть пустым');
     if (data.birth_date === null) throw new BadRequestException('Дата рождения не может быть пустой');
 
-    // Проверка: если сотрудник уволен, редактировать нельзя
     const check = await this.pool.query('SELECT dismissed_at FROM employees WHERE id = $1', [id]);
     if (check.rows[0]?.dismissed_at) {
       throw new ForbiddenException('Нельзя редактировать уволенного сотрудника');
@@ -112,7 +127,6 @@ export class EmployeesService {
 
     for (const field of allowedFields) {
       if (data[field] !== undefined) {
-        // Приводим оба значения к строке, чтобы корректно сравнивать Date и string
         const oldVal = oldData[field] ? String(oldData[field]) : '';
         const newVal = data[field] ? String(data[field]) : '';
 
@@ -156,7 +170,6 @@ export class EmployeesService {
     return { message: 'Employee soft deleted' };
   }
 
-  // Проверка серии (4 цифры) и номера (6 цифр) паспорта, если они переданы
   private validatePassportDigits(data: any) {
     const digitsOnly = /^\d+$/;
     if (data.passport_series !== undefined && data.passport_series !== null && data.passport_series !== '') {
