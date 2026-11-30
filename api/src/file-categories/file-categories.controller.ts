@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Body, Patch, Param, Delete, ParseUUIDPipe } from '@nestjs/common';
 import { FileCategoriesService } from './file-categories.service.js';
 import { CreateFileCategoryDto } from './dto/create-file-category.dto.js';
+import { UpdateFileCategoryDto } from './dto/update-file-category.dto.js';
 
 @Controller('file-categories')
 export class FileCategoriesController {
@@ -22,7 +23,7 @@ export class FileCategoriesController {
   }
 
   @Patch(':id')
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() updateFileCategoryDto: CreateFileCategoryDto) {
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() updateFileCategoryDto: UpdateFileCategoryDto) {
     return this.fileCategoriesService.update(id, updateFileCategoryDto);
   }
 
