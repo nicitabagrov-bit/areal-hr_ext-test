@@ -1,50 +1,169 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { HrOperationsService } from './hr-operations.service.js';
+import { Inject, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Pool } from 'pg';
 import { HistoryLogger } from '../change-history/history-logger.service.js';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
 
-describe('HrOperationsService', () => {
-  let service: HrOperationsService;
-  let mockPool: any;
-  let mockHistoryLogger: any;
+@Injectable()
+export class HrOperationsService {
+  constructor(
+    @Inject('PG_POOL') private pool: Pool,
+    private historyLogger: HistoryLogger,
+  ) {}
 
-  beforeEach(async () => {
-    mockPool = {
-      query: vi.fn(),
-    };
-    mockHistoryLogger = {
-      log: vi.fn(),
-    };
+  async findAll() {
+    const res = await this.pool.query('SELECT * FROM hr_operations WHERE deleted_at IS NULL');
+    return res.rows;
+  }
 
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        HrOperationsService,
-        { provide: 'PG_POOL', useValue: mockPool },
-        { provide: HistoryLogger, useValue: mockHistoryLogger },
-      ],
-    }).compile();
+  async findOne(id: string) {
+    const res = await this.pool.query('SELECT * FROM hr_operations WHERE id = $1 AND deleted_at IS NULL', [id]);
+    if (res.rowCount === 0) throw new NotFoundException('Operation not found');
+    return res.rows[0];
+  }
 
-    service = module.get<HrOperationsService>(HrOperationsService);
-  });
+  async create(data: any) {
+    const { employee_id, operation_type, department_id, position_id, salary } = data;
+    
+    const client = await this.pool.connect();
+    
+    try {
+      await client.query('BEGIN');
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
+      const empCheck = await client.query(
+        'SELECT id, dismissed_at, department_id FROM employees WHERE id = $1 AND deleted_at IS NULL', 
+        [employee_id]
+      );
+      const employee = empCheck.rows[0];
+      if (!employee) throw new BadRequestException('Сотрудник не найден');
 
-  it('должен вызывать UPDATE для employees при увольнении', async () => {
-    mockPool.query.mockResolvedValueOnce({ rows: [{ id: 'emp1', dismissed_at: null, department_id: 'dep1' }], rowCount: 1 });
-    // Мокаем UPDATE employees
-    mockPool.query.mockResolvedValueOnce({ rows: [], rowCount: 1 });
-    // Мокаем INSERT в hr_operations
-    mockPool.query.mockResolvedValueOnce({ rows: [{ id: 'op1', operation_type: 'dismissal' }] });
+      if (operation_type === 'hire') {
+        if (employee.dismissed_at) throw new BadRequestException('Нельзя принять уже уволенного сотрудника');
+        if (!department_id || !position_id) throw new BadRequestException('Обязательны отдел и должность');
+        if (!salary) throw new BadRequestException('Обязательна зарплата');
+        
+        await client.query(
+          'UPDATE employees SET department_id = $1, position_id = $2, dismissed_at = NULL WHERE id = $3',
+          [department_id, position_id, employee_id]
+        );
+      }
 
-    await service.create({ employee_id: 'emp1', operation_type: 'dismissal' });
+      if (operation_type === 'dismissal') {
+        if (!employee.department_id) throw new BadRequestException('Нельзя уволить непринятого сотрудника');
+        await client.query('UPDATE employees SET dismissed_at = now() WHERE id = $1', [employee_id]);
+      }
 
-    // Проверяем, что второй запрос был именно UPDATE employees SET dismissed_at
-    expect(mockPool.query).toHaveBeenNthCalledWith(
-      2,
-      'UPDATE employees SET dismissed_at = now() WHERE id = $1',
-      ['emp1']
-    );
-  });
-});
+      if (operation_type === 'department_change') {
+        if (!employee.department_id) throw new BadRequestException('Нельзя сменить отдел непринятому сотруднику');
+        if (!department_id) throw new BadRequestException('Укажите новый отдел');
+        await client.query('UPDATE employees SET department_id = $1 WHERE id = $2', [department_id, employee_id]);
+      }
+
+      if (operation_type === 'salary_change' || operation_type === 'salary_set') {
+        if (!employee.department_id) throw new BadRequestException('Нельзя изменить зарплату непринятому сотруднику');
+        if (!salary) throw new BadRequestException('Укажите новую зарплату');
+      }
+
+      const result = await client.query(
+        `INSERT INTO hr_operations (employee_id, operation_type, department_id, position_id, salary, created_at) 
+         VALUES ($1, $2, $3, $4, $5, now()) RETURNING *`,
+        [employee_id, operation_type, department_id || null, position_id || null, salary || null]
+      );
+
+      const created = result.rows[0];
+
+      await this.historyLogger.logWithClient(client, {
+        entity_type: 'hr_operation',
+        entity_id: created.id,
+        field_name: 'create',
+        new_value: `Создана операция: ${created.operation_type}`,
+      });
+
+      if (operation_type === 'dismissal') {
+        await this.historyLogger.logWithClient(client, {
+          entity_type: 'employee',
+          entity_id: employee_id,
+          field_name: 'dismissal',
+          new_value: 'Уволен',
+        });
+      }
+
+      await client.query('COMMIT');
+      return created;
+
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async update(id: string, data: any) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      
+      const opRes = await client.query('SELECT * FROM hr_operations WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const operation = opRes.rows[0];
+      if (!operation) throw new NotFoundException('Operation not found');
+
+      if (data.operation_type === 'dismissal' && operation.operation_type !== 'dismissal') {
+        await client.query('UPDATE employees SET dismissed_at = now() WHERE id = $1', [operation.employee_id]);
+      } 
+      else if (operation.operation_type === 'dismissal' && data.operation_type && data.operation_type !== 'dismissal') {
+        await client.query('UPDATE employees SET dismissed_at = NULL WHERE id = $1', [operation.employee_id]);
+      }
+
+      const fields = [];
+      const values = [];
+      let idx = 1;
+      const allowedFields = ['department_id', 'position_id', 'operation_type', 'salary'];
+      for (const field of allowedFields) {
+        if (data[field] !== undefined) {
+          fields.push(`${field} = $${idx++}`);
+          values.push(data[field]);
+        }
+      }
+      if (fields.length === 0) {
+        await client.query('COMMIT');
+        return this.findOne(id);
+      }
+      
+      values.push(id);
+      const query = `UPDATE hr_operations SET ${fields.join(', ')}, updated_at = now() WHERE id = $${idx} AND deleted_at IS NULL RETURNING *`;
+      const res = await client.query(query, values);
+      
+      await client.query('COMMIT');
+      return res.rows[0];
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async softDelete(id: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      
+      const opRes = await client.query('SELECT * FROM hr_operations WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const operation = opRes.rows[0];
+      if (!operation) throw new NotFoundException('Operation not found');
+
+      if (operation.operation_type === 'dismissal') {
+        await client.query('UPDATE employees SET dismissed_at = NULL WHERE id = $1', [operation.employee_id]);
+      }
+
+      await client.query('UPDATE hr_operations SET deleted_at = now() WHERE id = $1', [id]);
+      
+      await client.query('COMMIT');
+      return { message: 'Operation soft deleted' };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
