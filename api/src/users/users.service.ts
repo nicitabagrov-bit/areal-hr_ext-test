@@ -7,12 +7,12 @@ import { CreateUserDto } from './dto/create-user.dto.js';
 export class UsersService implements OnModuleInit {
   constructor(@Inject('PG_POOL') private readonly pool: Pool) {}
 
-  // Пункт 4: Создание первого админа при старте, если база пустая
+ 
   async onModuleInit() {
     const res = await this.pool.query('SELECT count(*) FROM users');
     if (parseInt(res.rows[0].count) === 0) {
       const adminPass = process.env.ADMIN_PASSWORD || 'admin123';
-      // Пункт 15: Явно указываем argon2id
+ 
       const hash = await argon2.hash(adminPass, { type: argon2.argon2id });
       
       const adminRole = await this.pool.query("SELECT id FROM roles WHERE name = 'admin'");
@@ -22,7 +22,6 @@ export class UsersService implements OnModuleInit {
            VALUES ('Системный', 'Администратор', 'admin', $1, $2)`,
           [hash, adminRole.rows[0].id]
         );
-        console.log('✅ Создан первый администратор. Логин: admin, Пароль:', adminPass);
       }
     }
   }
