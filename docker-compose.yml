@@ -1,17 +1,63 @@
-version: '3.8'
-
 services:
   postgres:
-    image: postgres:17
-    container_name: areal-hr-ext-test-postgres-1
+    image: postgres:16-alpine
+    container_name: areal-hr-postgres
     environment:
-      POSTGRES_USER: hr_user
-      POSTGRES_PASSWORD: your_secure_password
-      POSTGRES_DB: hr_db
+      - POSTGRES_USER=hr_user
+      - POSTGRES_PASSWORD=your_secure_password
+      - POSTGRES_DB=hr_db
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hr_user -d hr_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: areal-hr-api
+    command: sh -c "npm run migrate up && node dist/main"
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - DATABASE_URL=postgres://hr_user:your_secure_password@postgres:5432/hr_db
+      - POSTGRES_USER=hr_user
+      - POSTGRES_PASSWORD=your_secure_password
+      - POSTGRES_DB=hr_db
+      - SESSION_SECRET=your-super-secret-session-key
+      - ADMIN_PASSWORD=admin123
+      - FRONTEND_URL=http://localhost:8080
+      - COOKIE_SECURE=false
+      - COOKIE_SAME_SITE=lax
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: areal-hr-app
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    networks:
+      - app-network
 
 volumes:
   pgdata:
+
+networks:
+  app-network:
+    driver: bridge
